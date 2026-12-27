@@ -81,8 +81,7 @@ func manHeader(root *cli.Command) string {
 }
 
 // manSynopsis renders the SYNOPSIS: the root's own argument form when the root
-// command runs directly (ArgsUsage set), always followed by the subcommand
-// form.
+// command runs directly (ArgsUsage set), and then the subcommand form.
 func manSynopsis(root *cli.Command) string {
 	s := ".SH SYNOPSIS\n"
 	if root.ArgsUsage != "" {
@@ -122,29 +121,31 @@ func proseLine(st proseState, line manLine) (string, proseState) {
 		return proseClose(st), proseBreak
 	}
 	if isIndented(line) {
-		return proseOpen(st, proseExample) + roffLine(line) + "\n", proseExample
+		return proseOpen(st, proseExample, ".EX\n") + roffLine(line) + "\n", proseExample
 	}
-	return proseClose(st) + proseOpen(st, proseText) + roffLine(line) + "\n", proseText
+	return proseClose(st) + proseOpen(st, proseText, ".PP\n") + roffLine(line) + "\n", proseText
 }
+
+// roffRequest is a line that tells roff what to do.
+type roffRequest = string
 
 // proseOpen emits the opening request for want when st is not already inside
 // that block kind.
-func proseOpen(st, want proseState) string {
+func proseOpen(st, want proseState, request roffRequest) string {
 	if st == want {
 		return ""
 	}
-	if want == proseExample {
-		return ".EX\n"
-	}
-	return ".PP\n"
+	return request
 }
 
 // proseClose ends an open .EX block; filled paragraphs need no terminator.
 func proseClose(st proseState) string {
-	if st == proseExample {
-		return ".EE\n"
+	switch st {
+	case proseBreak, proseText:
+		return ""
+	case proseExample:
 	}
-	return ""
+	return ".EE\n"
 }
 
 // isIndented reports whether line belongs to a literal example block.

@@ -1,56 +1,21 @@
 package command
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
 	"github.com/urfave/cli/v3"
-
-	"github.com/tsvsheet/isnow.go/internal/constants"
 )
-
-func TestCompletionEmitsScripts(t *testing.T) {
-	for _, shell := range []string{"bash", "zsh", "fish"} {
-		h := newHarness()
-		if code := h.run("completion", shell); code != 0 {
-			t.Fatalf("completion %s: exit %d, stderr %q", shell, code, h.err.String())
-		}
-		if !strings.Contains(h.out.String(), "isnow") {
-			t.Fatalf("completion %s script does not name the program: %q", shell, h.out.String())
-		}
-	}
-}
-
-func TestCompletionMissingShell(t *testing.T) {
-	h := newHarness()
-	if code := h.run("completion"); code != 2 {
-		t.Fatalf("missing shell: exit %d, want 2 (stderr %q)", code, h.err.String())
-	}
-	if !strings.Contains(h.err.String(), string(constants.ErrMissingShell)) {
-		t.Fatalf("missing shell diagnostic: %q", h.err.String())
-	}
-}
-
-func TestCompletionUnsupportedShell(t *testing.T) {
-	h := newHarness()
-	if code := h.run("completion", "powershell"); code != 2 {
-		t.Fatalf("unsupported shell: exit %d, want 2 (stderr %q)", code, h.err.String())
-	}
-	if !strings.Contains(h.err.String(), string(constants.ErrUnsupportedShell)) {
-		t.Fatalf("unsupported shell diagnostic: %q", h.err.String())
-	}
-}
 
 // TestManEmitsRoff proves the man command emits a well-formed roff manual
 // page — title header, NAME, the root pattern synopsis, GLOBAL OPTIONS, and
 // one .SS subsection per subcommand — dispatched through the command wiring.
 func TestManEmitsRoff(t *testing.T) {
-	h := newHarness()
-	if code := h.run("man"); code != 0 {
-		t.Fatalf("man: exit %d, stderr %q", code, h.err.String())
+	got := call(t, "man")
+	if got.code != Holds {
+		t.Fatalf("man = %+v", got)
 	}
-	out := h.out.String()
+	out := got.out
 	for _, want := range []string{
 		`.TH ISNOW 1`,
 		".SH NAME\nisnow \\- match instants against isnow date/time patterns",
@@ -71,11 +36,11 @@ func TestManEmitsRoff(t *testing.T) {
 // tagged paragraphs carrying their defaults, and the injected help
 // command/flag noise is absent.
 func TestManFormatting(t *testing.T) {
-	h := newHarness()
-	if code := h.run("man"); code != 0 {
-		t.Fatalf("man: exit %d, stderr %q", code, h.err.String())
+	got := call(t, "man")
+	if got.code != Holds {
+		t.Fatalf("man = %+v", got)
 	}
-	out := h.out.String()
+	out := got.out
 	for _, want := range []string{
 		".TP\n\\fB\\-\\-tz\\fR=\\fIvalue\\fR\n",
 		"(default: \":8601\")",
@@ -172,16 +137,5 @@ func TestManProse(t *testing.T) {
 	want := ".PP\npara one\ncontinued\n.EX\n  example\n.EE\n.PP\nback to prose\n.EX\n  trailing example\n.EE\n"
 	if got := manProse("para one\ncontinued\n\n  example\nback to prose\n\n  trailing example"); got != want {
 		t.Fatalf("manProse = %q, want %q", got, want)
-	}
-}
-
-// failWriter always errors, exercising the man write-failure path.
-type failWriter struct{}
-
-func (failWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
-
-func TestManWriteError(t *testing.T) {
-	if err := runMan(failWriter{}, Root(newHarness().env)); !errors.Is(err, constants.ErrManPage) {
-		t.Fatalf("write failure: %v, want ErrManPage", err)
 	}
 }

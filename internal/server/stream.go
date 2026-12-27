@@ -2,66 +2,66 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"html"
 	"net/http"
 	"time"
+
+	isnow "github.com/tsvsheet/go-isnow"
+
+	"github.com/tsvsheet/isnow.go/internal/constants"
 )
 
 const (
-	defaultWaitTimeout = 60 * time.Second
-	maxWaitTimeout     = 10 * time.Minute
+	// defaultWait is the timeout of a wait that does not set one.
+	defaultWait = time.Minute
+	// longestWait is the longest timeout of a wait.
+	longestWait = 10 * time.Minute
 )
 
-func (s *Server) handleWait(w http.ResponseWriter, r *http.Request) {
-	p, ok := parsePattern(w, isnowOf(r))
+// wait answers 204 at the next occurrence. It answers 504 if the timeout ends first,
+// and at once if there is no other occurrence.
+func (s Server) wait(w http.ResponseWriter, r *http.Request, src source) {
+	limit, ok := timeout(w, r)
 	if !ok {
 		return
 	}
-	timeout, ok := timeoutOr400(w, r)
-	if !ok {
+	start := s.now()
+	next, err := s.next(r.Context(), src.pattern, start)
+	if errors.Is(err, constants.ErrNoOccurrence) {
+		w.WriteHeader(http.StatusGatewayTimeout)
 		return
 	}
-	now := s.now()
-	next, has, err := s.nextWithin(r, p, now)
 	if err != nil {
-		writeDeriveError(w, err)
+		writeStopped(w, err)
 		return
 	}
-	if !has || next.Sub(now) > timeout {
-		s.waitThenExpire(w, r, has, timeout)
+	code, end := http.StatusNoContent, next
+	if last := start.Add(limit); next.After(last) {
+		code, end = http.StatusGatewayTimeout, last
+	}
+	if err := s.sleep.Until(r.Context(), s.now, end); err != nil {
+		writeStopped(w, err)
 		return
 	}
-	if err := s.sleep(r.Context(), next.Sub(now)); err != nil {
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	w.WriteHeader(code)
 }
 
-// nextWithin derives the next occurrence under the derivation time budget, so a
-// wait/watch on a pathological pattern cannot pin a core.
-func (s *Server) nextWithin(r *http.Request, p patternNext, now time.Time) (time.Time, bool, error) {
-	ctx, cancel := context.WithTimeout(r.Context(), deriveBudget)
+// next returns the next occurrence that the search budget is enough for. If there is
+// none, the error is [constants.ErrNoOccurrence].
+func (s Server) next(ctx context.Context, p isnow.Pattern, from time.Time) (time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, searchBudget)
 	defer cancel()
-	return p.NextContext(ctx, now)
+	next, ok, err := p.NextContext(ctx, from)
+	if err == nil && !ok {
+		err = constants.ErrNoOccurrence
+	}
+	return next, err
 }
 
-// waitThenExpire sleeps out the timeout (when there is no in-window occurrence)
-// and responds 504.
-func (s *Server) waitThenExpire(w http.ResponseWriter, r *http.Request, has bool, timeout time.Duration) {
-	if has {
-		if err := s.sleep(r.Context(), timeout); err != nil {
-			return
-		}
-	}
-	w.WriteHeader(http.StatusGatewayTimeout)
-}
-
-func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
-	p, ok := parsePattern(w, isnowOf(r))
-	if !ok {
-		return
-	}
+// watch sends an event at each occurrence. It sends the header of the stream at once,
+// so a client knows that the stream is open.
+func (s Server) watch(w http.ResponseWriter, r *http.Request, src source) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "stream", "streaming unsupported")
@@ -69,37 +69,26 @@ func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
-	s.streamOccurrences(r, w, flusher, p)
-}
-
-func (s *Server) streamOccurrences(r *http.Request, w http.ResponseWriter, flusher http.Flusher, p patternNext) {
+	flusher.Flush()
 	for {
-		now := s.now()
-		next, has, err := s.nextWithin(r, p, now)
-		if err != nil || !has {
+		next, err := s.next(r.Context(), src.pattern, s.now())
+		if err != nil || s.sleep.Until(r.Context(), s.now, next) != nil {
 			return
 		}
-		if err := s.sleep(r.Context(), next.Sub(now)); err != nil {
-			return
-		}
-		_, _ = fmt.Fprintf(w, "event: occurrence\ndata: %s\n\n", html.EscapeString(next.Format(time.RFC3339)))
+		_, _ = fmt.Fprintf(w, "event: occurrence\ndata: %s\n\n", next.Format(time.RFC3339))
 		flusher.Flush()
 	}
 }
 
-// patternNext is the derivation slice of a Pattern the stream needs.
-type patternNext interface {
-	NextContext(ctx context.Context, from time.Time) (time.Time, bool, error)
-}
-
-func timeoutOr400(w http.ResponseWriter, r *http.Request) (time.Duration, bool) {
-	raw := r.URL.Query().Get("timeout")
-	if raw == "" {
-		return defaultWaitTimeout, true
+// timeout returns the timeout of a wait. It answers 400 if the timeout is not valid.
+func timeout(w http.ResponseWriter, r *http.Request) (time.Duration, bool) {
+	text := r.URL.Query().Get("timeout")
+	if text == "" {
+		return defaultWait, true
 	}
-	d, err := time.ParseDuration(raw)
-	if err != nil || d <= 0 || d > maxWaitTimeout {
-		writeError(w, http.StatusBadRequest, "parameter", "timeout must be 0..10m")
+	d, err := time.ParseDuration(text)
+	if err != nil || d <= 0 || d > longestWait {
+		writeInvalid(w, "timeout must be more than 0 and at most 10m")
 		return 0, false
 	}
 	return d, true

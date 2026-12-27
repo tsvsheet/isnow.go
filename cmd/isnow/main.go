@@ -4,37 +4,35 @@ package main
 
 import (
 	"context"
+	"net"
 	"os"
+	"os/exec"
 	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/tsvsheet/isnow.go/internal/app"
 	"github.com/tsvsheet/isnow.go/internal/command"
 )
 
-var (
-	osExit = os.Exit
-	args   = os.Args
-)
-
-// version is the application version, set via ldflags: -X main.version=1.0.0.
+// version is the version of the program. The release sets it with the linker flag
+// -X main.version.
 var version = "dev"
 
-func main() { osExit(run(args)) }
+func main() { os.Exit(run()) }
 
-// run builds the command tree with the real environment and maps the result to
-// an exit code; it is a thin, testable shim (no os.Exit inside).
-func run(args []string) int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+// run connects the program to the process and returns its exit code.
+func run() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	env := &app.Env{
-		Now:   time.Now,
-		Out:   os.Stdout,
-		Err:   os.Stderr,
-		Sleep: app.RealSleep,
-		Spawn: app.RealSpawn,
+	env := app.Env{
+		Now:     time.Now,
+		Sleep:   app.NewSleeper(time.After),
+		Spawn:   app.NewSpawner(exec.CommandContext, os.Stdout, os.Stderr),
+		Listen:  new(net.ListenConfig).Listen,
+		Out:     os.Stdout,
+		Err:     os.Stderr,
+		Version: version,
 	}
-	root := command.Root(env)
-	root.Version = version
-	return command.Report(env.Err, root.Run(ctx, args))
+	return int(command.Main(ctx, env, os.Args))
 }

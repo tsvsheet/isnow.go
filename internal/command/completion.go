@@ -17,32 +17,21 @@ import (
 // templates the `completion` command delegates to.
 const builtinCompletionName = "__completion"
 
-// supportedShells is the ordered set of shells the completion command accepts.
-var supportedShells = []string{"bash", "zsh", "fish"}
+// shellName is the name of a shell.
+type shellName string
 
-// supportedShellList renders the supported shells for diagnostics.
-func supportedShellList() string { return strings.Join(supportedShells, ", ") }
-
-// completionRenderer resolves the built-in per-shell completion subcommand for
-// a supported shell, or nil for an unsupported one.
-func completionRenderer(root *cli.Command, shell string) *cli.Command {
-	if !slices.Contains(supportedShells, shell) {
-		return nil
-	}
-	return root.Command(builtinCompletionName).Command(shell)
-}
-
-// runCompletion writes the completion script for the requested shell to the
-// root command's writer, delegating to urfave/cli's built-in templates.
-func runCompletion(ctx context.Context, root *cli.Command, shell string) error {
+// completionScript writes the completion script for a shell with the templates of the
+// library.
+func completionScript(ctx context.Context, root *cli.Command, shell shellName) error {
+	supported := []string{"bash", "zsh", "fish"}
 	if shell == "" {
-		return constants.ErrMissingShell.With(nil, "supported", supportedShellList())
+		return constants.ErrMissingShell.With(nil, "supported", strings.Join(supported, ", "))
 	}
-	renderer := completionRenderer(root, shell)
-	if renderer == nil {
-		return constants.ErrUnsupportedShell.With(nil, "shell", shell, "supported", supportedShellList())
+	if !slices.Contains(supported, string(shell)) {
+		return constants.ErrUnsupportedShell.With(nil, shell, "supported", strings.Join(supported, ", "))
 	}
-	return renderer.Action(ctx, renderer)
+	script := root.Command(builtinCompletionName).Command(string(shell))
+	return script.Action(ctx, script)
 }
 
 // completionCommand builds the `completion` command: it prints the shell
@@ -53,7 +42,7 @@ func completionCommand() *cli.Command {
 		Usage:     "print a shell completion script for bash, zsh, or fish",
 		ArgsUsage: "<shell>",
 		Action: func(ctx context.Context, c *cli.Command) error {
-			return runCompletion(ctx, c.Root(), c.Args().First())
+			return completionScript(ctx, c.Root(), shellName(c.Args().First()))
 		},
 	}
 }

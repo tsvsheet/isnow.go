@@ -1,102 +1,60 @@
 package domain
 
 import (
-	"strconv"
 	"strings"
 
 	isnow "github.com/tsvsheet/go-isnow"
 )
 
-// BuildFields is the builder's per-field input (raw field-algebra text; empty
-// means wildcard).
-type BuildFields struct {
-	Year, Month, Day     string
-	Weekday              string
-	Hour, Minute, Second string
-	Since, Until         string
+// Field is the text of one field of a pattern. The empty text is a field that is not
+// set.
+type Field string
+
+// Fields are the fields that a pattern is built from.
+type Fields struct {
+	Year, Month, Day     Field
+	Weekday              Field
+	Hour, Minute, Second Field
+	Since, Until         Field
 }
 
-// Build composes an isnow from field inputs, validating it via Parse.
-func Build(f BuildFields) (Verdict, string, error) {
-	src := composeFields(f)
-	p, err := isnow.Parse(isnow.PatternText(src))
-	if err != nil {
-		return Verdict{}, "", err
+// Pattern returns the text of the pattern that the fields describe.
+//
+// Contract:
+//   - B1: the text has all three groups, so a weekday can be a number from 1 (Sunday)
+//     to 7.
+//   - B2: a field that is not set is "*", with two exceptions. The second is "00". The
+//     minute is "00" if the hour is set and the second is not. These are the short forms
+//     of the language.
+//   - B3: since and until become the bounds ">=" and "<=".
+func (f Fields) Pattern() isnow.PatternText {
+	minute := Field("*")
+	if f.Hour.isSet() && !f.Second.isSet() {
+		minute = "00"
 	}
-	return Verdict{Canonical: p.Canonical(), Explain: p.Explain()}, src, nil
+	return isnow.PatternText(
+		f.Year.or("*") + "/" + f.Month.or("*") + "/" + f.Day.or("*") +
+			" " + f.Weekday.or("*") +
+			" " + f.Hour.or("*") + ":" + f.Minute.or(minute) + ":" + f.Second.or("00") +
+			f.Since.bound(" >=") + f.Until.bound(" <="),
+	)
 }
 
-func composeFields(f BuildFields) string {
-	date := field(f.Year) + "/" + field(f.Month) + "/" + field(f.Day)
-	src := date + " " + weekdayField(f.Weekday) + timePart(f)
-	return src + bound(">=", f.Since) + bound("<=", f.Until)
+// isSet reports whether a field has a text.
+func (f Field) isSet() bool { return strings.TrimSpace(string(f)) != "" }
+
+// or returns the field, or the default if the field is not set.
+func (f Field) or(value Field) Field {
+	if f.isSet() {
+		return f
+	}
+	return value
 }
 
-var weekdayNames = []string{"", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
-
-// weekdayField renders a builder weekday input, mapping numeric values (1-7,
-// Sunday = 1) to their canonical names so the composed isnow routes them to the
-// weekday slot — a bare number would otherwise land in the hour.
-func weekdayField(v string) string {
-	if v == "" {
-		return "*"
+// bound returns the operator and the field, or nothing if the field is not set.
+func (f Field) bound(operator Field) Field {
+	if f.isSet() {
+		return operator + f
 	}
-	parts := strings.Split(v, ",")
-	for i, p := range parts {
-		parts[i] = weekdayMember(p)
-	}
-	return strings.Join(parts, ",")
-}
-
-func weekdayMember(m string) string {
-	if lo, hi, ok := strings.Cut(m, "-"); ok && lo != "" {
-		return weekdayNameOr(lo) + "-" + weekdayNameOr(hi)
-	}
-	return weekdayNameOr(m)
-}
-
-func weekdayNameOr(tok string) string {
-	if n, err := strconv.Atoi(tok); err == nil && n >= 1 && n <= 7 {
-		return weekdayNames[n]
-	}
-	return tok
-}
-
-// timePart emits the time group only down to the finest field the user set, so
-// coarser fields are wildcards and finer ones default to 0 via the ladder.
-func timePart(f BuildFields) string {
-	vals := []string{f.Hour, f.Minute, f.Second}
-	last := finestSet(vals)
-	if last < 0 {
-		return ""
-	}
-	parts := make([]string, last+1)
-	for i := 0; i <= last; i++ {
-		parts[i] = field(vals[i])
-	}
-	return " " + strings.Join(parts, ":")
-}
-
-func finestSet(vals []string) int {
-	last := -1
-	for i, v := range vals {
-		if v != "" {
-			last = i
-		}
-	}
-	return last
-}
-
-func field(v string) string {
-	if v == "" {
-		return "*"
-	}
-	return v
-}
-
-func bound(op, v string) string {
-	if strings.TrimSpace(v) == "" {
-		return ""
-	}
-	return " " + op + v
+	return ""
 }

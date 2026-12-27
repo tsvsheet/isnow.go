@@ -1,68 +1,104 @@
 package server
 
 import (
+	"context"
+	_ "embed"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	isnow "github.com/tsvsheet/go-isnow"
 )
 
-// checkBody is the JSON of the /v1/check response.
-type checkBody struct {
-	Isnow     string `json:"isnow"`
-	Canonical string `json:"canonical"`
-	At        string `json:"at,omitempty"`
-	Holds     bool   `json:"holds"`
-}
+// indexPage is the interactive page at the root: an evaluator and a builder that use
+// the API of this server.
+//
+//go:embed index.html
+var indexPage []byte
 
-// occurrencesBody is the JSON of /v1/next and /v1/prev.
-type occurrencesBody struct {
-	Isnow       string   `json:"isnow"`
-	Canonical   string   `json:"canonical"`
-	Occurrences []string `json:"occurrences"`
-}
+// status is an HTTP status code.
+type status = int
 
-// describeBody is the JSON of /v1/canon, /v1/explain, and /v1/build.
-type describeBody struct {
-	Isnow       string `json:"isnow"`
-	Canonical   string `json:"canonical"`
-	Explanation string `json:"explanation,omitempty"`
-}
-
-// errorBody is the JSON error envelope.
+// errorBody is the JSON of an error.
 type errorBody struct {
 	Error errorDetail `json:"error"`
 }
 
+// errorDetail is the code and the text of an error.
 type errorDetail struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    errorCode    `json:"code"`
+	Message errorMessage `json:"message"`
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+// errorCode names a kind of error.
+type errorCode string
+
+// errorMessage is the text of an error for a person.
+type errorMessage string
+
+// codeParameter is the code of a query parameter that is not valid.
+const codeParameter errorCode = "parameter"
+
+// writeJSON writes a response. A client that is gone does not get it, so the error of
+// the write has no reader.
+func writeJSON(w http.ResponseWriter, code status, body any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(body)
 }
 
-func writeError(w http.ResponseWriter, status int, code, message string) {
+// writeError writes an error.
+func writeError(w http.ResponseWriter, status status, code errorCode, message errorMessage) {
 	writeJSON(w, status, errorBody{Error: errorDetail{Code: code, Message: message}})
 }
 
-// parsePattern parses src or writes a 400 with the library error code.
-func parsePattern(w http.ResponseWriter, src string) (isnow.Pattern, bool) {
-	p, err := isnow.Parse(isnow.PatternText(src))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, isnow.Code(err), err.Error())
-		return isnow.Pattern{}, false
-	}
-	return p, true
+// writeInvalid writes the error of a query parameter.
+func writeInvalid(w http.ResponseWriter, message errorMessage) {
+	writeError(w, http.StatusBadRequest, codeParameter, message)
 }
 
-func isnowCode(err error) string { return isnow.Code(err) }
+// writeStopped writes the error of a search or a sleep that its context ended: 504 if
+// the time is over, 503 if the server stops. A client that is gone gets neither.
+func writeStopped(w http.ResponseWriter, err error) {
+	if errors.Is(err, context.DeadlineExceeded) {
+		writeError(w, http.StatusGatewayTimeout, "timeout", "derivation exceeded the time budget")
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, "unavailable", "the server stops")
+}
 
-// canonOf returns the canonical form of an already-validated src.
-func canonOf(src string) string {
-	p, _ := isnow.Parse(isnow.PatternText(src))
-	return p.Canonical()
+// source is a pattern as the client wrote it, with its parsed form.
+type source struct {
+	text    string
+	pattern isnow.Pattern
+}
+
+// withPattern returns a handler that parses the pattern of a request first. It answers
+// 400 if the pattern is not valid.
+func withPattern(next func(http.ResponseWriter, *http.Request, source)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		text := r.URL.Query().Get("q")
+		p, err := isnow.Parse(isnow.PatternText(text))
+		if err != nil {
+			writePatternError(w, err)
+			return
+		}
+		next(w, r, source{text: text, pattern: p})
+	}
+}
+
+// writePatternError writes the error of a pattern.
+func writePatternError(w http.ResponseWriter, err error) {
+	writeError(w, http.StatusBadRequest, errorCode(isnow.Code(err)), errorMessage(err.Error()))
+}
+
+// index answers with the interactive page.
+func index(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(indexPage)
+}
+
+// notFound answers a request for an unknown endpoint.
+func notFound(w http.ResponseWriter, _ *http.Request) {
+	writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 }

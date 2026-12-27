@@ -1,39 +1,33 @@
+// Package app holds the runtime of the program: its clock, its streams, its
+// processes, and the instants and zones that its flags name.
 package app
 
 import (
 	"context"
 	"io"
+	"net"
 	"time"
 )
 
-// Clock supplies the current instant; injected so commands are testable.
+// Clock returns the current instant.
 type Clock func() time.Time
 
-// Sleeper waits for d or until ctx is cancelled, returning ctx.Err() on cancel.
-type Sleeper func(ctx context.Context, d time.Duration) error
-
-// Spawner runs an external command; injected so `run` is testable.
-type Spawner func(ctx context.Context, name string, args []string) error
-
-// Env is the injected runtime for every command: clock, output streams, and the
-// wait/spawn effects. Tests supply fakes; main wires the real ones.
-type Env struct {
-	Now   Clock
-	Out   io.Writer
-	Err   io.Writer
-	Sleep Sleeper
-	Spawn Spawner
-	Zone  *time.Location
+// In returns the clock in a zone.
+func (c Clock) In(zone *time.Location) Clock {
+	return func() time.Time { return c().In(zone) }
 }
 
-// RealSleep waits with a timer honoring context cancellation.
-func RealSleep(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
+// Listener opens a network address, as [net.ListenConfig.Listen] does.
+type Listener func(ctx context.Context, network, address string) (net.Listener, error)
+
+// Env is the runtime of a command. Its functions must be safe for use by several
+// goroutines at once.
+type Env struct {
+	Now     Clock
+	Sleep   Sleeper
+	Spawn   Spawner
+	Listen  Listener
+	Out     io.Writer
+	Err     io.Writer
+	Version string
 }
