@@ -190,6 +190,7 @@ func TestMain_schedule(t *testing.T) {
 	}{
 		"wait":              {"wait|6|--tz|UTC", "", "", Holds, 6 * time.Hour},
 		"wait in a zone":    {"wait|6|--tz|Asia/Tokyo", "", "", Holds, 21 * time.Hour},
+		"wait for ever":     {"wait|6|--tz|UTC|--timeout|0s", "", "", Holds, 6 * time.Hour},
 		"wait with timeout": {"wait|6|--tz|UTC|--timeout|1m", "", "isnow: timed out\n", Failure, time.Minute},
 		"run":               {"run|6|--tz|UTC|--|tick|-x|a b", "tick -x a b;", "", Holds, day},
 		"run in a zone":     {"run|2000/1/1 10|--tz|Asia/Tokyo|tick", "tick;", "isnow: no occurrence\n", Failure, time.Hour},

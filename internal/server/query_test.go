@@ -63,9 +63,21 @@ func TestQueries_invalid(t *testing.T) {
 	}
 }
 
+// The number of occurrences can be each end of its range.
 func TestQueries_most(t *testing.T) {
-	if rec := get(t.Context(), fixedNow, "/v1/next/*?n=1000"); rec.Code != http.StatusOK {
-		t.Fatalf("n=1000 is %d", rec.Code)
+	for _, n := range []string{"1", "1000"} {
+		if rec := get(t.Context(), fixedNow, "/v1/next/*?n="+n); rec.Code != http.StatusOK {
+			t.Errorf("n=%s is %d", n, rec.Code)
+		}
+	}
+}
+
+// A client reads a body by the type that its header names.
+func TestQueries_contentType(t *testing.T) {
+	for _, path := range []string{"/v1/canon/6", "/v1/canon/25", "/healthz"} {
+		if got := get(t.Context(), fixedNow, path).Header().Get("Content-Type"); got != "application/json" {
+			t.Errorf("%s has Content-Type %q", path, got)
+		}
 	}
 }
 

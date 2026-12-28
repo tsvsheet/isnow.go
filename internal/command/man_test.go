@@ -19,12 +19,13 @@ func TestManEmitsRoff(t *testing.T) {
 	for _, want := range []string{
 		`.TH ISNOW 1`,
 		".SH NAME\nisnow \\- match instants against isnow date/time patterns",
-		".SH SYNOPSIS",
+		".SH SYNOPSIS\n.B isnow\n[\\fIglobal options\\fR] <isnow>\n.br\n.B isnow\n",
+		".SH DESCRIPTION\nisnow tests, derives, explains, schedules, and serves isnow patterns.\n",
 		".SH GLOBAL OPTIONS",
 		".SH COMMANDS",
 		".SS \"completion\"\n.B isnow completion",
-		".SS \"man\"\n.B isnow man",
-		".SS \"next\"\n.B isnow next",
+		".SS \"man\"\n.B isnow man\n[\\fIoptions\\fR]\n",
+		".SS \"next\"\n.B isnow next\n[\\fIoptions\\fR] <isnow>\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("man output missing %q: %q", want, out[:min(len(out), 200)])
@@ -43,6 +44,7 @@ func TestManFormatting(t *testing.T) {
 	out := got.out
 	for _, want := range []string{
 		".TP\n\\fB\\-\\-tz\\fR=\\fIvalue\\fR\n",
+		"\\fB\\-\\-version\\fR, \\fB\\-v\\fR\n",
 		"(default: \":8601\")",
 		".EX\n  isnow man | man -l -",
 	} {

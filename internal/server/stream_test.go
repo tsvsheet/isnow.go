@@ -81,3 +81,26 @@ func TestWatch_unsupported(t *testing.T) {
 		t.Fatalf("got %d", rec.Code)
 	}
 }
+
+// countingWriter counts the parts that a response sends early.
+type countingWriter struct {
+	*httptest.ResponseRecorder
+	sent *int
+}
+
+func (w countingWriter) Flush() { *w.sent++ }
+
+// Each event leaves at its own time. A client would otherwise get all of them at the end.
+func TestWatch_sendsEachEvent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 40*time.Hour)
+		defer cancel()
+		sent := 0
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/watch/6", http.NoBody)
+		w := countingWriter{ResponseRecorder: httptest.NewRecorder(), sent: &sent}
+		server.New(utc, app.NewSleeper(time.After)).Handler().ServeHTTP(w, r)
+		if sent != 3 {
+			t.Fatalf("sent %d parts, want the header and two events", sent)
+		}
+	})
+}
