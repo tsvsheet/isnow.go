@@ -19,11 +19,12 @@ import (
 // -X main.version.
 var version = "dev"
 
-func main() { os.Exit(run()) }
+func main() { run(context.Background(), os.Args, os.Exit) }
 
-// run connects the program to the process and returns its exit code.
-func run() int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+// run connects the program to the process. It calls exit only for an exit code other
+// than 0.
+func run(ctx context.Context, args []string, exit func(int)) {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	env := app.Env{
 		Now:     time.Now,
@@ -34,5 +35,7 @@ func run() int {
 		Err:     os.Stderr,
 		Version: version,
 	}
-	return int(command.Main(ctx, env, os.Args))
+	if code := int(command.Main(ctx, env, args)); code != 0 {
+		exit(code)
+	}
 }

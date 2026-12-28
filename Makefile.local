@@ -1,5 +1,1 @@
 # Makefile.local — repo-local customization (NOT shared).
-#
-# The tested set is internal/. The package cmd/isnow only connects the program to the
-# process: its streams, its clock, its signals, and its exit code.
-COVER_PKGS := ./internal/...
